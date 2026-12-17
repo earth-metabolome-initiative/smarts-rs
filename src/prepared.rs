@@ -734,9 +734,7 @@ fn prepared_atom_caches(
             effective_formal_charge(target, aromaticity, atom_id)
         }),
         hidden_attached_hydrogens: NodeProps::new(hidden_attached_hydrogen_flags(target)),
-        tetrahedral_chiralities: node_props_by_atom(atom_count, |atom_id| {
-            target.smarts_tetrahedral_chirality(atom_id)
-        }),
+        tetrahedral_chiralities: NodeProps::new(target.smarts_tetrahedral_chiralities()),
         connected_components: connected_component_ids(target),
         degrees: node_props_by_atom(atom_count, |atom_id| target.edge_count_for_node(atom_id)),
         connectivities: node_props_by_atom(atom_count, |atom_id| {
@@ -1466,30 +1464,19 @@ struct DoubleBondStereo {
 fn semantic_double_bond_stereo_configs(
     target: &Smiles,
 ) -> BTreeMap<(AtomId, AtomId), DoubleBondStereo> {
-    let mut configs = BTreeMap::new();
-    for atom_id in 0..target.nodes().len() {
-        for edge in target.edges_for_node(atom_id) {
-            let Some(other_atom) = bond_edge_other(edge, atom_id) else {
-                continue;
-            };
-            if atom_id >= other_atom {
-                continue;
-            }
-            if let (Some(config), Some(reference_atoms)) = (
-                target.double_bond_stereo_config(atom_id, other_atom),
-                target.double_bond_stereo_atoms(atom_id, other_atom),
-            ) {
-                configs.insert(
-                    edge_key(atom_id, other_atom),
-                    DoubleBondStereo {
-                        config,
-                        reference_atoms,
-                    },
-                );
-            }
-        }
-    }
-    configs
+    target
+        .stereo_double_bonds()
+        .into_iter()
+        .map(|bond| {
+            (
+                bond.atoms(),
+                DoubleBondStereo {
+                    config: bond.config(),
+                    reference_atoms: bond.reference_atoms(),
+                },
+            )
+        })
+        .collect()
 }
 
 #[inline]
@@ -1786,6 +1773,70 @@ mod tests {
             Some(smiles_rs::DoubleBondStereoConfig::Z)
         );
         assert_eq!(plain.double_bond_stereo_config(1, 2), None);
+    }
+
+    #[test]
+    fn prepared_target_stereo_caches_agree_with_smiles_accessors() {
+        for text in [
+            "C[C@H](CCCC(C)C)[C@H]1CC[C@@H]2[C@@]1(CC[C@H]3[C@H]2CC=C4[C@@]3(CC[C@@H](C4)O)C)C",
+            r"CC1=C(C(CCC1)(C)C)/C=C/C(=C/C=C/C(=C/CO)/C)/C",
+            r"F/C=C/C=C\C",
+            r"C/C=C1\CCCCCCC1",
+            r"[2H]/C(F)=C/F",
+            r"C[C@@H]1CC[C@H](C)CC1",
+            "N[C@@H](C)C(=O)O",
+            r"O[C@H]1CC[C@@H](/C=C/Cl)CC1",
+            "C1=CC=CC=C1",
+            "CC",
+        ] {
+            let prepared = PreparedTarget::new(Smiles::from_str(text).unwrap());
+            let smiles = prepared.target();
+            let atom_count = smiles.nodes().len();
+            for atom_id in 0..atom_count {
+                assert_eq!(
+                    prepared.tetrahedral_chirality(atom_id),
+                    smiles.smarts_tetrahedral_chirality(atom_id),
+                    "{text} atom {atom_id}"
+                );
+                for other_atom in 0..atom_count {
+                    assert_eq!(
+                        prepared.double_bond_stereo_config(atom_id, other_atom),
+                        smiles.double_bond_stereo_config(atom_id, other_atom),
+                        "{text} bond {atom_id}-{other_atom}"
+                    );
+                    if smiles
+                        .double_bond_stereo_config(atom_id, other_atom)
+                        .is_none()
+                    {
+                        continue;
+                    }
+                    let (left_reference, right_reference) = smiles
+                        .double_bond_stereo_atoms(atom_id, other_atom)
+                        .unwrap();
+                    for left_substituent in 0..atom_count {
+                        for right_substituent in 0..atom_count {
+                            let expected_cis = smiles
+                                .double_bond_stereo_config(atom_id, other_atom)
+                                .map(|config| {
+                                    (config == smiles_rs::DoubleBondStereoConfig::Z)
+                                        ^ (left_substituent != left_reference)
+                                        ^ (right_substituent != right_reference)
+                                });
+                            assert_eq!(
+                                prepared.double_bond_substituents_are_cis(
+                                    atom_id,
+                                    other_atom,
+                                    left_substituent,
+                                    right_substituent
+                                ),
+                                expected_cis,
+                                "{text} bond {atom_id}-{other_atom}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
