@@ -1087,8 +1087,7 @@ dependencies = [
 [[package]]
 name = "smiles-rs"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71f4299100e34357fa2fb45cefeb06251f9f5c97a0b4d730fe64a70430f8aa49"
+source = "git+https://github.com/earth-metabolome-initiative/smiles-rs?branch=upstream%2Fwhole-molecule-stereo-accessors#e82f16c5a61beea8f63812788511ae7eee255890"
 dependencies = [
  "elements_rs",
  "geometric-traits 0.2.3",
